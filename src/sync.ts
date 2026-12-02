@@ -50,7 +50,9 @@ export class Sync {
   }
 
   private planen(file: TFile, grund: Grund): void {
-    if (this.paused || !this.plugin.settings.automatik || file.extension !== "md" || this.busy.has(file.path)) return;
+    // Auch während eines eigenen Schreibvorgangs planen: Obsidian kann gerade neue Eingaben gespeichert haben.
+    // Die eigene Änderung selbst löst nichts aus (gleicher Inhaltsschlüssel, siehe pruefe).
+    if (this.paused || !this.plugin.settings.automatik || file.extension !== "md") return;
     // Nach dem Verschieben meldet Obsidian oft auch eine Änderung: beide Gründe merken
     const gruende = this.gruende.get(file.path) ?? new Set<Grund>();
     gruende.add(grund);
@@ -81,7 +83,7 @@ export class Sync {
 
   /**
    * Cursor-Offsets in offenen Editoren dieser Note; null = ein Editor hat ungespeicherte Änderungen
-   * (die Positionen im Metadaten-Cache passen dann nicht zum Editor).
+   * (dann wird nicht geschrieben, sondern später erneut geprüft).
    */
   private cursor(file: TFile, text: string): number[] | null {
     const out: number[] = [];
@@ -97,7 +99,11 @@ export class Sync {
 
   /** Gibt die geschriebenen Schlüssel zurück (leer = nichts zu tun). */
   async pruefe(file: TFile, gruende: Set<Grund>): Promise<string[]> {
-    if (this.busy.has(file.path) || !this.plugin.app.vault.getAbstractFileByPath(file.path)) return [];
+    if (!this.plugin.app.vault.getAbstractFileByPath(file.path)) return [];
+    if (this.busy.has(file.path)) {
+      for (const g of gruende) this.planen(file, g);
+      return [];
+    }
     const e = this.plugin.einordnung(file.path);
     if (!e || e.istHub) return [];
     const app = this.plugin.app;
@@ -106,6 +112,13 @@ export class Sync {
     if (fremdeNote(fm)) return [];
 
     const text = await app.vault.read(file);
+    // Hat ein Editor dieser Note noch ungespeicherte Eingaben, nicht auf die Platte schreiben: Obsidian müsste sonst
+    // „modified externally“ zusammenführen und stört dabei das Tippen. Später erneut versuchen (vor dem Merken des Stands).
+    const cursor = this.cursor(file, text);
+    if (cursor === null) {
+      for (const g of gruende) this.planen(file, g);
+      return [];
+    }
     const neu = inhaltsSchluessel(text);
     const vorher = this.schluessel.get(file.path);
     this.schluessel.set(file.path, neu);
@@ -114,12 +127,11 @@ export class Sync {
     const verwaltet = fm?.typ === "themennote";
     if (!bearbeitet && !(gruende.has("verschoben") && verwaltet)) return [];
 
-    // Halb getippte Tags („#Duch|“) zählen noch nicht; bei ungespeicherten Editor-Änderungen bleiben die Tags diesmal, wie sie sind.
-    const cursor = this.cursor(file, text);
+    // Halb getippte Tags („#Duch|“) zählen noch nicht.
     const { plan, verwaltet: stand } = propPlan({
       fm,
       einordnung: e,
-      fertig: cursor ? fertigeTags(cache?.tags, cursor) : [],
+      fertig: fertigeTags(cache?.tags, cursor),
       alle: inlineTags(cache?.tags),
       verwaltet: this.plugin.tagStand(file.path),
       bearbeitet,
@@ -127,7 +139,7 @@ export class Sync {
       ctime: file.stat.ctime,
       mtime: file.stat.mtime,
       textDatum: textDatum(text),
-      tagsEntfernen: this.plugin.settings.tagsEntfernen && cursor !== null,
+      tagsEntfernen: this.plugin.settings.tagsEntfernen,
     });
     this.plugin.setzeTagStand(file.path, stand);
     const keys = Object.keys(plan);
