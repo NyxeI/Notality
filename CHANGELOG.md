@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Fixed: while typing, Obsidian could report that the note was “modified externally” and interrupt editing. Properties and tags are now written only when the editor has no unsaved input, i.e. in the next short pause.
+- Fixed: tags typed while the plugin was updating the properties were sometimes only picked up after the next edit.
+
 ## 0.2.1
 
 - Arrow keys in the dialogs: `←` goes back (navigator levels; new note: title → topic → subject), `→` works like `Enter`, `Shift+→` like `Shift+Enter` in the navigator. With text in the field the arrows move the cursor until it is at the start or end. `Backspace` in the empty field also goes back in the new-note dialog.
